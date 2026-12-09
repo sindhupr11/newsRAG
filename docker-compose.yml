@@ -1,0 +1,133 @@
+# Every ${VAR:-default} below can be overridden in .env (see .env.example).
+
+x-kafka-env: &kafka-env
+  KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  KAFKA_TOPIC: ${KAFKA_TOPIC:-news-articles}
+
+x-mongo-env: &mongo-env
+  MONGODB_URI: mongodb://mongodb:27017/?directConnection=true
+  MONGODB_DB: ${MONGODB_DB:-news_rag}
+  MONGODB_COLLECTION: ${MONGODB_COLLECTION:-articles}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
+
+x-flink: &flink
+  build: ./flink
+  image: news-rag-flink
+  restart: on-failure # in application mode the jobmanager exits if the job fails
+  environment:
+    <<: [*kafka-env, *mongo-env]
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: flink-jobmanager
+      taskmanager.numberOfTaskSlots: 2
+      parallelism.default: 1
+
+services:
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: news-rag-kafka
+    ports:
+      - "${KAFKA_HOST_PORT:-9094}:9094"
+    environment:
+      # Single node acting as both broker and KRaft controller (no ZooKeeper).
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      # Single broker, so every internal topic has one replica.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Keep messages only as long as the "today" window. Retention deletes whole
+      # log segments, so roll a new segment hourly; otherwise the default 7-day
+      # segment would keep everything for a week anyway.
+      KAFKA_LOG_RETENTION_HOURS: ${MAX_ARTICLE_AGE_HOURS:-24}
+      KAFKA_LOG_ROLL_HOURS: 1
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-cluster cluster-id --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  mongodb:
+    image: mongodb/mongodb-atlas-local:latest
+    container_name: news-rag-mongodb
+    # atlas-local runs a one-node replica set that records its hostname in its
+    # data files; a fixed hostname keeps it valid when the container is recreated.
+    hostname: mongodb
+    volumes:
+      - mongodb-data:/data/db
+      - mongodb-config:/data/configdb
+    ports:
+      - "${MONGODB_HOST_PORT:-27017}:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  producer:
+    build: ./producer
+    container_name: news-rag-producer
+    environment:
+      <<: *kafka-env
+      RSS_FEEDS: ${RSS_FEEDS:-}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-300}
+      MAX_ARTICLE_AGE_HOURS: ${MAX_ARTICLE_AGE_HOURS:-24}
+    volumes:
+      - ./producer/feeds.txt:/app/feeds.txt:ro # edit locally; picked up on the next poll
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: on-failure
+
+  # Application mode: the jobmanager launches stream_job.py itself on startup.
+  flink-jobmanager:
+    <<: *flink
+    container_name: news-rag-flink-jobmanager
+    command: >
+      standalone-job
+      --job-classname org.apache.flink.client.python.PythonDriver
+      -py /opt/flink/usrlib/jobs/stream_job.py
+    ports:
+      - "${FLINK_UI_HOST_PORT:-8081}:8081"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+
+  flink-taskmanager:
+    <<: *flink
+    container_name: news-rag-flink-taskmanager
+    command: taskmanager
+    depends_on:
+      - flink-jobmanager
+
+  backend:
+    build: ./backend
+    container_name: news-rag-backend
+    ports:
+      - "${BACKEND_HOST_PORT:-8000}:8000"
+    environment:
+      <<: *mongo-env
+      VECTOR_INDEX_NAME: ${VECTOR_INDEX_NAME:-vector_index}
+      MIN_COSINE_SIMILARITY: ${MIN_COSINE_SIMILARITY:-0.56}
+      MAX_ARTICLE_AGE_HOURS: ${MAX_ARTICLE_AGE_HOURS:-24}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-sk-placeholder}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    restart: on-failure
+
+volumes:
+  mongodb-data:
+  mongodb-config:

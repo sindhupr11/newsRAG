@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>News RAG · Today's news</title>
+  <meta name="description" content="Today's news from 29 RSS feeds, streamed through Kafka and Flink into MongoDB vector search, with answers that cite their sources." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231b1a17'/%3E%3Ctext x='16' y='24' font-family='Georgia,serif' font-size='22' font-weight='700' fill='%23fbfaf7' text-anchor='middle'%3EN%3C/text%3E%3Ccircle cx='26' cy='7' r='3' fill='%23b3261e'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,600&display=swap" />
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --paper: #fbfaf7;
+      --ink: #1b1a17;
+      --muted: #6a655b;
+      --faint: #a29d92;
+      --rule: #e3dfd6;
+      --rule-strong: #1b1a17;
+      --accent: #b3261e;
+      --mark: #fff4c2;
+
+      --serif: "Newsreader", "Iowan Old Style", "Charter", Georgia, serif;
+      --sans: ui-sans-serif, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+      /* Type scale, ratio 1.2 from 15px. */
+      --t-small: 12.5px;
+      --t-body: 15px;
+      --t-lead: 18px;
+      --t-head: 21.6px;
+      --t-title: 31px;
+
+      /* Spacing, 4px base. */
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #141412;
+        --ink: #e9e6df;
+        --muted: #a39e93;
+        --faint: #6c685f;
+        --rule: #2a2925;
+        --rule-strong: #e9e6df;
+        --accent: #ef6b5f;
+        --mark: #3a3215;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; background: var(--paper); color: var(--ink);
+      font: var(--t-body)/1.5 var(--sans);
+      display: flex; flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    ::selection { background: var(--mark); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    ::placeholder { color: var(--muted); opacity: 1; }
+
+    .masthead {
+      display: flex; align-items: baseline; justify-content: space-between; gap: var(--s6); flex-wrap: wrap;
+      padding: var(--s4) var(--s8) var(--s3); border-bottom: 2px solid var(--rule-strong);
+    }
+    .wordmark { display: inline; margin: 0; font: 600 var(--t-title)/1 var(--serif); letter-spacing: -.02em; }
+    .tagline { margin-left: var(--s3); color: var(--muted); font-size: var(--t-small); }
+    .status { font-size: var(--t-small); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .status b { color: var(--ink); font-weight: 600; }
+    .status .sep { margin: 0 var(--s2); color: var(--faint); }
+    .live-dot {
+      display: inline-block; width: 8px; height: 8px; margin-right: var(--s2); border-radius: 50%;
+      background: var(--faint); vertical-align: 0;
+    }
+    .live-dot.on { background: var(--accent); }
+
+    .columns { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr); }
+    .column { display: flex; flex-direction: column; min-height: 0; }
+    .column + .column { border-left: 1px solid var(--rule); }
+    .column-head {
+      display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3);
+      padding: var(--s4) var(--s8) var(--s2);
+    }
+    .column-head h2 { margin: 0; font: italic 600 var(--t-head)/1.2 var(--serif); }
+    .column-head .note { font-size: var(--t-small); color: var(--muted); }
+    .text-btn { border: 0; background: none; padding: 0; color: var(--muted); font-size: var(--t-small); text-decoration: underline; text-underline-offset: 3px; }
+    .text-btn:hover { color: var(--ink); }
+
+    .scroll { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+
+    .filters { display: flex; gap: var(--s4); padding: 0 var(--s8) var(--s3); border-bottom: 1px solid var(--rule); }
+    .filters input, .filters select {
+      border: 0; border-bottom: 1px solid var(--rule); background: transparent; padding: var(--s2) 0; border-radius: 0;
+    }
+    .filters input { flex: 1; min-width: 0; }
+    .filters select { max-width: 40%; color: var(--muted); }
+    .filters input:focus-visible, .filters select:focus-visible { outline: none; border-bottom-color: var(--ink); }
+
+    .feed { padding: 0 var(--s8) var(--s6); }
+    .story {
+      display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s4);
+      padding: var(--s4) 0; border-bottom: 1px solid var(--rule);
+    }
+    .story.arrived { animation: arrived 4s ease-out; }
+    @keyframes arrived { from { background: var(--mark); } to { background: transparent; } }
+    .story-time { font: var(--t-small)/1.7 var(--mono); color: var(--muted); text-align: right; }
+    .story-source {
+      display: flex; gap: var(--s3); align-items: baseline;
+      font-size: var(--t-small); font-weight: 600; color: var(--muted);
+    }
+    .story-source .new { color: var(--accent); }
+    .story-source .ask {
+      margin-left: auto; border: 0; background: none; padding: 0; color: var(--muted);
+      font-weight: 400; visibility: hidden;
+    }
+    .story:hover .ask, .story .ask:focus-visible { visibility: visible; }
+    .story .ask:hover { color: var(--accent); }
+    .story-title {
+      display: block; margin: var(--s1) 0 0; font: 600 var(--t-lead)/1.3 var(--serif); text-decoration: none;
+    }
+    .story-title:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .story-summary {
+      margin: var(--s1) 0 0; color: var(--muted);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .new-banner {
+      position: sticky; top: 0; z-index: 1; display: none; width: 100%; padding: var(--s2) 0;
+      border: 0; border-bottom: 1px solid var(--rule); background: var(--paper);
+      color: var(--accent); font-size: var(--t-small); font-weight: 600; text-align: left;
+    }
+    .new-banner.show { display: block; }
+    .feed-end { padding: var(--s4) 0; color: var(--muted); font-size: var(--t-small); }
+
+    .thread { padding: var(--s1) var(--s8) var(--s6); }
+    .intro { padding: var(--s2) 0; }
+    .intro p { margin: 0 0 var(--s3); color: var(--muted); max-width: 46ch; }
+    .intro ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+    .intro li { border-bottom: 1px solid var(--rule); }
+    .intro button {
+      width: 100%; border: 0; background: none; padding: var(--s3) 0; text-align: left;
+      font: var(--t-lead)/1.3 var(--serif);
+    }
+    .intro button:hover { color: var(--accent); }
+    .intro button::after { content: " →"; color: var(--muted); }
+
+    .exchange { padding: var(--s4) 0; border-bottom: 1px solid var(--rule); }
+    .exchange:last-child { border-bottom: 0; }
+    .question { margin: 0 0 var(--s2); font: 600 var(--t-head)/1.25 var(--serif); }
+    .answer p { margin: 0 0 var(--s3); }
+    .answer ul { margin: 0 0 var(--s3); padding-left: var(--s4); }
+    .answer li { margin: var(--s1) 0; }
+    .answer > :last-child { margin-bottom: 0; }
+    .answer.pending { color: var(--muted); font-style: italic; }
+    .answer.failed { color: var(--accent); }
+    .cite {
+      border: 0; background: none; padding: 0 1px; vertical-align: super; line-height: 0;
+      font-size: 11px; font-weight: 700; color: var(--accent);
+    }
+    .cite:hover { text-decoration: underline; }
+
+    .notes { margin: var(--s3) 0 0; padding: var(--s2) 0 0; border-top: 1px solid var(--rule); list-style: none; font-size: var(--t-small); }
+    .notes li { display: grid; grid-template-columns: var(--s4) minmax(0, 1fr); column-gap: var(--s1); padding: var(--s1) var(--s2); margin: 0 calc(-1 * var(--s2)); transition: background .3s; }
+    .notes li.flash { background: var(--mark); }
+    .notes .n { color: var(--accent); font-weight: 700; }
+    .notes a { text-decoration: none; font-weight: 600; font-size: 14px; }
+    .notes a:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .notes .meta { display: block; color: var(--muted); }
+
+    .composer { display: flex; gap: var(--s3); align-items: flex-end; padding: var(--s3) var(--s8) var(--s4); border-top: 1px solid var(--rule); }
+    .composer textarea {
+      flex: 1; resize: none; min-height: 40px; max-height: 140px; padding: var(--s2) 0;
+      border: 0; border-bottom: 1px solid var(--rule); background: transparent; line-height: 1.45;
+    }
+    .composer textarea:focus-visible { outline: none; border-bottom-color: var(--ink); }
+    .send {
+      border: 1px solid var(--ink); background: var(--ink); color: var(--paper);
+      padding: var(--s2) var(--s4); border-radius: 2px; font-weight: 600;
+    }
+    .send:disabled { opacity: .35; cursor: default; }
+
+    @media (min-width: 901px) { body { height: 100vh; } }
+    @media (max-width: 900px) {
+      .masthead, .column-head, .filters, .feed, .thread, .composer { padding-left: var(--s4); padding-right: var(--s4); }
+      .tagline { display: block; margin: var(--s2) 0 0; }
+      .columns { grid-template-columns: minmax(0, 1fr); }
+      .column + .column { border-left: 0; }
+      .ask-column { order: -1; height: 70vh; border-bottom: 2px solid var(--rule-strong); }
+      .feed-column { height: 90vh; }
+      .story .ask { visibility: visible; }
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead">
+    <div>
+      <h1 class="wordmark">News RAG</h1>
+      <span class="tagline">Today's news, streamed through Kafka and Flink into a searchable index</span>
+    </div>
+    <div class="status" aria-live="polite">
+      <span id="live-dot" class="live-dot"></span><span id="stat-updated">Connecting…</span>
+      <span class="sep">·</span><b id="stat-articles">–</b> articles
+      <span class="sep">·</span><b id="stat-sources">–</b> publishers
+    </div>
+  </header>
+
+  <main class="columns">
+    <section class="column feed-column" aria-label="Latest articles">
+      <div class="column-head">
+        <h2>Latest news</h2>
+        <span class="note" id="feed-note"></span>
+      </div>
+      <div class="filters">
+        <input id="search" type="search" placeholder="Search today's articles" autocomplete="off" aria-label="Search articles" />
+        <select id="publisher" aria-label="Filter by publisher">
+          <option value="">All publishers</option>
+        </select>
+      </div>
+      <div id="feed-scroll" class="scroll">
+        <div class="feed">
+          <button id="new-banner" class="new-banner" type="button"></button>
+          <div id="feed-list"></div>
+          <div id="feed-end" class="feed-end"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="column ask-column" aria-label="Ask the news">
+      <div class="column-head">
+        <h2>Ask the news</h2>
+        <button id="clear" class="text-btn" type="button">Clear</button>
+      </div>
+      <div id="thread-scroll" class="scroll">
+        <div id="thread" class="thread" aria-live="polite"></div>
+      </div>
+      <form id="composer" class="composer">
+        <textarea id="question" rows="1" placeholder="Ask a question about today's news" aria-label="Your question"></textarea>
+        <button id="send" class="send" type="submit">Ask</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function escapeHtml(text) {
+      return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function getJson(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+      return response.json();
+    }
+
+    const minutesSince = (iso) => (iso ? (Date.now() - new Date(iso).getTime()) / 60000 : Infinity);
+
+    /** "now", "12m", "3h", "2d": compact, for the time column. */
+    function shortAgo(iso) {
+      const m = minutesSince(iso);
+      if (!isFinite(m)) return "";
+      if (m < 1) return "now";
+      if (m < 60) return `${Math.floor(m)}m`;
+      if (m < 60 * 24) return `${Math.floor(m / 60)}h`;
+      return `${Math.floor(m / 1440)}d`;
+    }
+
+    /** "just now", "12 minutes ago", "3 hours ago": for sentences. */
+    function longAgo(iso) {
+      const m = minutesSince(iso);
+      if (!isFinite(m)) return "";
+      if (m < 1) return "just now";
+      const [n, unit] = m < 60 ? [Math.floor(m), "minute"] : m < 1440 ? [Math.floor(m / 60), "hour"] : [Math.floor(m / 1440), "day"];
+      return `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+    }
+
+    /** A time label that keeps itself current (see the timer at the bottom). */
+    function timeNode(tag, className, iso, format) {
+      const node = el(tag, className, format(iso));
+      node.dataset.iso = iso;
+      node.dataset.format = format === shortAgo ? "short" : "long";
+      return node;
+    }
+
+    const NEW_MINUTES = 15; // an article first seen this recently is marked "New"
+
+    async function refreshStatus() {
+      try {
+        const health = await getJson("/health");
+        $("stat-articles").textContent = health.total_articles.toLocaleString();
+        $("stat-sources").textContent = health.total_sources;
+        const last = health.last_indexed_at;
+        $("stat-updated").textContent = last ? `Updated ${longAgo(last)}` : "Waiting for the first articles";
+        $("live-dot").classList.toggle("on", minutesSince(last) <= NEW_MINUTES);
+      } catch {
+        $("stat-updated").textContent = "Backend unavailable";
+        $("live-dot").classList.remove("on");
+      }
+    }
+
+    const PAGE_SIZE = 30;
+    const feed = { publisher: "", query: "", offset: 0, hasMore: false, ids: new Set(), loading: false };
+
+    function storyNode(article) {
+      const story = el("article", "story");
+
+      const time = timeNode("div", "story-time", article.published_at, shortAgo);
+      time.title = new Date(article.published_at).toLocaleString();
+
+      const body = el("div");
+      const source = el("div", "story-source");
+      source.append(el("span", "", article.source));
+      if (minutesSince(article.first_seen_at) <= NEW_MINUTES) source.append(el("span", "new", "New"));
+      const ask = el("button", "ask", "Ask about this");
+      ask.type = "button";
+      ask.addEventListener("click", () => askQuestion(`What's the story behind "${article.title}"?`));
+      source.append(ask);
+
+      const title = el("a", "story-title", article.title);
+      title.href = article.url;
+      title.target = "_blank";
+      title.rel = "noopener noreferrer";
+
+      body.append(source, title);
+      if (article.snippet && article.snippet !== article.title) body.append(el("p", "story-summary", article.snippet));
+      story.append(time, body);
+      return story;
+    }
+
+    function feedUrl(offset) {
+      const params = new URLSearchParams({ limit: PAGE_SIZE, offset });
+      if (feed.publisher) params.set("source", feed.publisher);
+      if (feed.query) params.set("q", feed.query);
+      return `/articles?${params}`;
+    }
+
+    function renderFeedEnd() {
+      const end = $("feed-end");
+      end.replaceChildren();
+      if (feed.hasMore) {
+        const more = el("button", "text-btn", "Show more");
+        more.type = "button";
+        more.addEventListener("click", loadMore);
+        end.append(more);
+      } else if (feed.ids.size === 0) {
+        end.textContent = feed.query || feed.publisher
+          ? "Nothing matches that."
+          : "No articles yet. New ones arrive every few minutes.";
+      } else {
+        end.textContent = "That's everything from the last 24 hours.";
+      }
+      const filters = [feed.publisher, feed.query && `“${feed.query}”`].filter(Boolean).join(", ");
+      $("feed-note").textContent = filters ? `Showing ${filters}` : "Last 24 hours, newest first";
+    }
+
+    async function reloadFeed() {
+      const list = $("feed-list");
+      list.replaceChildren(el("div", "feed-end", "Loading articles…"));
+      hideBanner();
+      feed.offset = 0;
+      feed.ids = new Set();
+      try {
+        const page = await getJson(feedUrl(0));
+        list.replaceChildren(...page.articles.map(storyNode));
+        page.articles.forEach((a) => feed.ids.add(a.id));
+        feed.offset = page.articles.length;
+        feed.hasMore = page.has_more;
+      } catch (err) {
+        list.replaceChildren(el("div", "feed-end", `Couldn't load articles (${err.message}).`));
+        feed.hasMore = false;
+      }
+      renderFeedEnd();
+    }
+
+    async function loadMore() {
+      if (feed.loading) return;
+      feed.loading = true;
+      try {
+        const page = await getJson(feedUrl(feed.offset));
+        const unseen = page.articles.filter((a) => !feed.ids.has(a.id));
+        unseen.forEach((a) => feed.ids.add(a.id));
+        $("feed-list").append(...unseen.map(storyNode));
+        feed.offset += page.articles.length;
+        feed.hasMore = page.has_more;
+      } finally {
+        feed.loading = false;
+        renderFeedEnd();
+      }
+    }
+
+    /** Add articles newer than those shown to the top of the list. */
+    async function pollFeed() {
+      try {
+        const page = await getJson(feedUrl(0));
+        const incoming = page.articles.filter((a) => !feed.ids.has(a.id));
+        if (!incoming.length) return;
+
+        incoming.forEach((a) => feed.ids.add(a.id));
+        feed.offset += incoming.length;
+        $("feed-list").prepend(...incoming.map((a) => {
+          const node = storyNode(a);
+          node.classList.add("arrived");
+          return node;
+        }));
+        renderFeedEnd();
+
+        // If the reader has scrolled down, say so instead of moving the list under them.
+        if ($("feed-scroll").scrollTop > 80) {
+          const banner = $("new-banner");
+          const count = (Number(banner.dataset.count) || 0) + incoming.length;
+          banner.dataset.count = count;
+          banner.textContent = `${count} new ${count === 1 ? "article" : "articles"} above ↑`;
+          banner.classList.add("show");
+        }
+      } catch { /* try again on the next tick */ }
+    }
+
+    function hideBanner() {
+      $("new-banner").classList.remove("show");
+      $("new-banner").dataset.count = 0;
+    }
+
+    $("new-banner").addEventListener("click", () => {
+      $("feed-scroll").scrollTo({ top: 0, behavior: "smooth" });
+      hideBanner();
+    });
+
+    async function loadPublishers() {
+      try {
+        const publishers = await getJson("/sources");
+        const select = $("publisher");
+        const options = [new Option("All publishers", "")];
+        for (const p of [...publishers].sort((a, b) => a.name.localeCompare(b.name))) {
+          options.push(new Option(`${p.name} (${p.count})`, p.name));
+        }
+        select.replaceChildren(...options);
+        select.value = feed.publisher; // keep the current choice across refreshes
+      } catch { /* the filter is optional */ }
+    }
+
+    $("publisher").addEventListener("change", (event) => {
+      feed.publisher = event.target.value;
+      reloadFeed();
+    });
+
+    let searchTimer;
+    $("search").addEventListener("input", (event) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        feed.query = event.target.value.trim();
+        reloadFeed();
+      }, 300);
+    });
+
+    const SUGGESTIONS = [
+      "What's the latest news on AI?",
+      "What's happening in India today?",
+      "What are the big business stories today?",
+      "What are today's top world headlines?",
+    ];
+
+    function showIntro() {
+      const intro = el("div", "intro");
+      intro.append(el("p", "", "Answers are written only from the articles on the left, with every source listed underneath. Try one of these:"));
+      const list = el("ul");
+      for (const text of SUGGESTIONS) {
+        const item = el("li");
+        const button = el("button", "", text);
+        button.type = "button";
+        button.addEventListener("click", () => askQuestion(text));
+        item.append(button);
+        list.append(item);
+      }
+      intro.append(list);
+      $("thread").replaceChildren(intro);
+    }
+
+    /** Minimal, safe Markdown: paragraphs, bullet lists, **bold**, headings, and [n] citations. */
+    function renderAnswer(text) {
+      const inline = (line) =>
+        escapeHtml(line)
+          .replace(/^#{1,6}\s+(.*)$/, "<strong>$1</strong>")
+          .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+          .replace(/\s*\[(\d+)\]/g, '<button type="button" class="cite" data-n="$1" title="Show source $1">$1</button>');
+
+      let html = "";
+      let paragraph = [];
+      let list = [];
+      const flushParagraph = () => { if (paragraph.length) html += `<p>${paragraph.join("<br>")}</p>`; paragraph = []; };
+      const flushList = () => { if (list.length) html += `<ul>${list.map((item) => `<li>${item}</li>`).join("")}</ul>`; list = []; };
+
+      for (const raw of text.split("\n")) {
+        const line = raw.trim();
+        const bullet = line.match(/^(?:[-*•]|\d+[.)])\s+(.*)$/);
+        if (!line) { flushParagraph(); flushList(); }
+        else if (bullet) { flushParagraph(); list.push(inline(bullet[1])); }
+        else { flushList(); paragraph.push(inline(line)); }
+      }
+      flushParagraph();
+      flushList();
+      return html;
+    }
+
+    function sourceNotes(sources) {
+      const notes = el("ol", "notes");
+      for (const s of sources) {
+        const item = el("li");
+        item.dataset.n = s.citation;
+
+        const link = el("a", "", s.title);
+        link.href = s.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+
+        const meta = el("span", "meta", `${s.source}, `);
+        meta.append(timeNode("span", "", s.published_at, longAgo));
+        if (typeof s.score === "number") meta.append(` · similarity ${s.score.toFixed(2)}`);
+
+        const body = el("div");
+        body.append(link, meta);
+        item.append(el("span", "n", s.citation), body);
+        notes.append(item);
+      }
+      return notes;
+    }
+
+    $("thread").addEventListener("click", (event) => {
+      const cite = event.target.closest(".cite");
+      if (!cite) return;
+      const note = cite.closest(".exchange").querySelector(`.notes li[data-n="${cite.dataset.n}"]`);
+      if (!note) return;
+      note.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      note.classList.add("flash");
+      setTimeout(() => note.classList.remove("flash"), 1500);
+    });
+
+    function scrollThread() {
+      const box = $("thread-scroll");
+      box.scrollTo({ top: box.scrollHeight, behavior: "smooth" });
+    }
+
+    let busy = false;
+
+    async function askQuestion(question) {
+      question = question.trim();
+      if (!question || busy) return;
+      busy = true;
+      $("send").disabled = true;
+      $("question").value = "";
+      autoGrow();
+
+      $("thread").querySelector(".intro")?.remove();
+      const exchange = el("div", "exchange");
+      const answer = el("div", "answer pending", "Reading today's articles…");
+      exchange.append(el("p", "question", question), answer);
+      $("thread").append(exchange);
+      scrollThread();
+
+      try {
+        const result = await getJson("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: question }),
+        });
+        answer.className = "answer";
+        answer.innerHTML = renderAnswer(result.answer);
+        if (result.sources.length) exchange.append(sourceNotes(result.sources));
+      } catch (err) {
+        answer.className = "answer failed";
+        answer.textContent = `Couldn't get an answer (${err.message}).`;
+      } finally {
+        busy = false;
+        $("send").disabled = false;
+        $("question").focus();
+        scrollThread();
+      }
+    }
+
+    function autoGrow() {
+      const box = $("question");
+      box.style.height = "auto";
+      box.style.height = Math.min(box.scrollHeight, 140) + "px";
+    }
+
+    $("composer").addEventListener("submit", (event) => {
+      event.preventDefault();
+      askQuestion($("question").value);
+    });
+    $("question").addEventListener("input", autoGrow);
+    $("question").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) { // Enter asks, Shift+Enter adds a line
+        event.preventDefault();
+        askQuestion($("question").value);
+      }
+    });
+    $("clear").addEventListener("click", showIntro);
+
+    showIntro();
+    refreshStatus();
+    loadPublishers();
+    reloadFeed();
+
+    // /?ask=Your+question asks it straight away.
+    const initialQuestion = new URLSearchParams(location.search).get("ask");
+    if (initialQuestion) askQuestion(initialQuestion);
+
+    setInterval(refreshStatus, 15000);
+    setInterval(pollFeed, 30000);
+    setInterval(loadPublishers, 120000);
+    setInterval(() => {
+      document.querySelectorAll("[data-iso]").forEach((node) => {
+        node.textContent = (node.dataset.format === "short" ? shortAgo : longAgo)(node.dataset.iso);
+      });
+    }, 60000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+# One feed per line: Publisher name | feed URL (or just the URL to use the feed's title).
+# Use one name per publisher, not per section, or shared stories look edited on every poll.
+# Edits are picked up on the next poll.
+
+# --- World & general --------------------------------------------------------
+BBC News              | https://feeds.bbci.co.uk/news/rss.xml
+BBC News              | https://feeds.bbci.co.uk/news/world/rss.xml
+The New York Times    | https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
+The Guardian          | https://www.theguardian.com/world/rss
+Al Jazeera            | https://www.aljazeera.com/xml/rss/all.xml
+NPR                   | https://feeds.npr.org/1001/rss.xml
+
+# --- India ------------------------------------------------------------------
+The Hindu             | https://www.thehindu.com/news/national/feeder/default.rss
+Times of India        | https://timesofindia.indiatimes.com/rssfeedstopstories.cms
+NDTV                  | https://feeds.feedburner.com/ndtvnews-top-stories
+Hindustan Times       | https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml
+Mint                  | https://www.livemint.com/rss/news
+The Economic Times    | https://economictimes.indiatimes.com/rssfeedstopstories.cms
+BBC News              | https://feeds.bbci.co.uk/news/world/asia/india/rss.xml
+
+# --- Technology & AI --------------------------------------------------------
+TechCrunch            | https://techcrunch.com/feed/
+The Verge             | https://www.theverge.com/rss/index.xml
+Ars Technica          | https://feeds.arstechnica.com/arstechnica/index
+WIRED                 | https://www.wired.com/feed/rss
+MIT Technology Review | https://www.technologyreview.com/feed/
+Engadget              | https://www.engadget.com/rss.xml
+BBC News              | https://feeds.bbci.co.uk/news/technology/rss.xml
+The New York Times    | https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml
+The Guardian          | https://www.theguardian.com/technology/rss
+
+# --- Business ---------------------------------------------------------------
+BBC News              | https://feeds.bbci.co.uk/news/business/rss.xml
+The New York Times    | https://rss.nytimes.com/services/xml/rss/nyt/Business.xml
+The Guardian          | https://www.theguardian.com/business/rss
+CNBC                  | https://www.cnbc.com/id/100003114/device/rss/rss.html
+
+# --- Science ----------------------------------------------------------------
+BBC News              | https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
+The New York Times    | https://rss.nytimes.com/services/xml/rss/nyt/Science.xml
+
+# --- Sport ------------------------------------------------------------------
+BBC Sport             | https://feeds.bbci.co.uk/sport/rss.xml

@@ -1,0 +1,5 @@
+apache-flink==1.18.1
+fastembed==0.3.6
+beautifulsoup4==4.12.3
+pymongo==4.7.3
+numpy<2  # PyFlink 1.18 predates numpy 2
